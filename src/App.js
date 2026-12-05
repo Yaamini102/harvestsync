@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 
 // ─── Harvest Prediction Engine ────────────────────────────────────────────────
 const CROP_DATA = {
@@ -112,49 +112,211 @@ function CropIllustration({ crop, progress }) {
 
 // ─── Route Map Modal ──────────────────────────────────────────────────────────
 const CITY_COORDS = {
-  "Nashik, MH":     {lat:19.9975,lng:73.7898,label:"Nashik"},
-  "Pune, MH":       {lat:18.5204,lng:73.8567,label:"Pune"},
-  "Nagpur, MH":     {lat:21.1458,lng:79.0882,label:"Nagpur"},
-  "Mumbai Market":  {lat:18.9388,lng:72.8354,label:"Mumbai"},
-  "Hyderabad Market":{lat:17.3850,lng:78.4867,label:"Hyderabad"},
+  "Nashik, MH":       {lat:19.9975,lng:73.7898,label:"Nashik"},
+  "Pune, MH":         {lat:18.5204,lng:73.8567,label:"Pune"},
+  "Nagpur, MH":       {lat:21.1458,lng:79.0882,label:"Nagpur"},
+  "Mumbai Market":    {lat:18.9388,lng:72.8354,label:"Mumbai"},
+  "Hyderabad Market": {lat:17.3850,lng:78.4867,label:"Hyderabad"},
+  "Delhi Market":     {lat:28.6139,lng:77.2090,label:"Delhi"},
+  "Bangalore Market": {lat:12.9716,lng:77.5946,label:"Bangalore"},
+  "Chennai Market":   {lat:13.0827,lng:80.2707,label:"Chennai"},
+  "Kolkata Market":   {lat:22.5726,lng:88.3639,label:"Kolkata"},
+  "Ahmedabad, GJ":    {lat:23.0225,lng:72.5714,label:"Ahmedabad"},
+  "Jaipur, RJ":       {lat:26.9124,lng:75.7873,label:"Jaipur"},
+  "Lucknow, UP":      {lat:26.8467,lng:80.9462,label:"Lucknow"},
+  "Amritsar, PB":     {lat:31.6340,lng:74.8723,label:"Amritsar"},
+  "Coimbatore, TN":   {lat:11.0168,lng:76.9558,label:"Coimbatore"},
+  "Warangal, TS":     {lat:17.9784,lng:79.5941,label:"Warangal"},
 };
+
+// Haversine distance → km, then * 1.35 road winding factor
+function haversineKm(lat1,lng1,lat2,lng2){
+  const R=6371,dLat=(lat2-lat1)*Math.PI/180,dLng=(lng2-lng1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
+  return Math.round(R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)));
+}
+function calcDistance(from,to){
+  const f=CITY_COORDS[from],t=CITY_COORDS[to];
+  if(!f||!t) return null;
+  return Math.round(haversineKm(f.lat,f.lng,t.lat,t.lng)*1.35);
+}
+function estTravelTime(km){
+  if(!km) return "—";
+  const h=Math.floor(km/55),m=Math.round((km/55-h)*60);
+  return h>0?`${h}h ${m>0?m+"m":""}`:`${m}m`;
+}
+// Pure SVG India map — no iframe, no internet needed, works in VS Code
+function IndiaMapSVG({fromKey, toKey}) {
+  const W=400, H=380;
+  // Lat/lng bounds of India viewport
+  const LAT_MIN=8, LAT_MAX=37, LNG_MIN=68, LNG_MAX=98;
+  const project=(lat,lng)=>({
+    x:((lng-LNG_MIN)/(LNG_MAX-LNG_MIN))*(W-40)+20,
+    y:((LAT_MAX-lat)/(LAT_MAX-LAT_MIN))*(H-40)+20,
+  });
+
+  // Simplified India coastline + state boundary points (lat,lng pairs)
+  const indiaOutline=[
+    [8.4,77.5],[8.1,78.2],[8.6,78.8],[9.5,79.3],[10.3,79.8],[11.0,79.9],[11.5,79.7],
+    [12.0,80.3],[13.1,80.3],[13.6,80.2],[14.7,80.3],[15.9,80.5],[16.9,82.3],[17.7,83.3],
+    [18.8,84.7],[19.3,85.0],[20.3,86.7],[20.9,87.0],[21.5,87.5],[22.3,87.8],[22.7,88.2],
+    [23.1,88.4],[23.6,90.5],[24.0,91.7],[24.9,92.0],[25.6,89.9],[26.1,89.8],[26.6,88.9],
+    [27.1,88.8],[27.5,88.1],[28.2,88.6],[28.5,77.8],[29.5,73.9],[30.7,72.5],[32.3,74.1],
+    [34.0,74.0],[34.5,75.3],[35.5,77.8],[36.0,75.5],[35.0,77.0],[33.7,76.5],[32.5,78.5],
+    [31.1,79.5],[30.0,80.2],[29.0,80.5],[28.0,80.3],[27.0,81.0],[26.3,83.9],[25.3,83.2],
+    [24.5,83.6],[23.7,86.1],[23.0,80.4],[22.0,76.8],[21.5,73.0],[20.4,72.9],[19.6,72.8],
+    [18.9,72.8],[17.8,73.0],[16.6,73.3],[15.3,74.0],[14.0,74.5],[12.8,74.8],[11.9,75.4],
+    [11.2,75.7],[10.5,76.1],[9.8,76.5],[8.9,76.8],[8.4,77.5],
+  ];
+
+  // River-like internal lines (major roads/rivers approximation)
+  const roads=[
+    [[28.6,77.2],[27.2,78.0],[25.5,81.9],[25.3,83.0]], // Delhi→Allahabad→Varanasi
+    [[19.1,72.9],[18.5,73.9],[17.7,74.0],[16.8,74.5],[15.5,73.8],[13.0,74.9],[11.0,75.9]], // Mumbai coast
+    [[22.6,88.4],[21.5,87.5],[20.3,86.7],[17.4,78.5],[17.0,80.0]], // Kolkata→Hyderabad
+    [[28.6,77.2],[26.9,75.8],[24.6,73.7],[23.0,72.6],[22.3,70.8]], // Delhi→Ahmedabad
+    [[13.1,80.3],[12.9,77.6],[11.0,76.9],[9.9,76.3],[8.5,77.0]], // Chennai→Bangalore→Kochi
+  ];
+
+  const pts=indiaOutline.map(([la,ln])=>project(la,ln));
+  const outline=pts.map((p,i)=>`${i===0?"M":"L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ")+" Z";
+
+  const from=CITY_COORDS[fromKey], to=CITY_COORDS[toKey];
+  const fp=from?project(from.lat,from.lng):null;
+  const tp=to?project(to.lat,to.lng):null;
+  const routePath=fp&&tp?`M ${fp.x.toFixed(1)} ${fp.y.toFixed(1)} Q ${((fp.x+tp.x)/2).toFixed(1)} ${(Math.min(fp.y,tp.y)-40).toFixed(1)} ${tp.x.toFixed(1)} ${tp.y.toFixed(1)}`:"";
+
+  // All cities as dots
+  const cities=Object.entries(CITY_COORDS);
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",borderRadius:12,background:"#0a1628",display:"block"}}>
+      {/* Ocean background dots */}
+      {[20,60,100,340,370,380,30,390].map((x,i)=>(
+        <circle key={i} cx={x} cy={10+i*12} r="1.2" fill="#1e3a5f" opacity="0.6"/>
+      ))}
+
+      {/* India land fill */}
+      <path d={outline} fill="#142433" stroke="#1e4060" strokeWidth="1.5" strokeLinejoin="round"/>
+
+      {/* Internal road lines */}
+      {roads.map((road,ri)=>{
+        const rpts=road.map(([la,ln])=>project(la,ln));
+        const d=rpts.map((p,i)=>`${i===0?"M":"L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+        return <path key={ri} d={d} fill="none" stroke="#1e3a5f" strokeWidth="1" strokeDasharray="4,3" opacity="0.7"/>;
+      })}
+
+      {/* All city dots */}
+      {cities.map(([key,c])=>{
+        const p=project(c.lat,c.lng);
+        const isFrom=key===fromKey, isTo=key===toKey;
+        if(isFrom||isTo) return null; // drawn separately
+        return (
+          <g key={key}>
+            <circle cx={p.x} cy={p.y} r="3.5" fill="#1e4060" stroke="#2a5a80" strokeWidth="1"/>
+            <text x={p.x} y={p.y-6} textAnchor="middle" fontSize="7" fill="#4a7a9b" fontWeight="600">{c.label}</text>
+          </g>
+        );
+      })}
+
+      {/* Animated route arc */}
+      {routePath&&<>
+        <path d={routePath} fill="none" stroke="rgba(61,214,140,0.2)" strokeWidth="8"/>
+        <path d={routePath} fill="none" stroke="#3DD68C" strokeWidth="2.5" strokeDasharray="8,5" opacity="0.9"/>
+        {/* Animated truck dot */}
+        <circle r="6" fill="#FFD166" stroke="#0a1628" strokeWidth="1.5">
+          <animateMotion dur="3s" repeatCount="indefinite" path={routePath}/>
+        </circle>
+      </>}
+
+      {/* FROM pin */}
+      {fp&&<>
+        <circle cx={fp.x} cy={fp.y} r="20" fill="#F5A623" opacity="0.15"/>
+        <circle cx={fp.x} cy={fp.y} r="10" fill="#F5A623" stroke="#0a1628" strokeWidth="2"/>
+        <text x={fp.x} y={fp.y+4} textAnchor="middle" fontSize="10">🌾</text>
+        <rect x={fp.x-22} y={fp.y+13} width={44} height={13} rx={6} fill="#0a1628" opacity="0.85"/>
+        <text x={fp.x} y={fp.y+23} textAnchor="middle" fontSize="8.5" fill="#F5A623" fontWeight="800">{from.label}</text>
+      </>}
+
+      {/* TO pin */}
+      {tp&&<>
+        <circle cx={tp.x} cy={tp.y} r="20" fill="#3DD68C" opacity="0.15"/>
+        <circle cx={tp.x} cy={tp.y} r="10" fill="#3DD68C" stroke="#0a1628" strokeWidth="2"/>
+        <text x={tp.x} y={tp.y+4} textAnchor="middle" fontSize="10">🏪</text>
+        <rect x={tp.x-24} y={tp.y+13} width={48} height={13} rx={6} fill="#0a1628" opacity="0.85"/>
+        <text x={tp.x} y={tp.y+23} textAnchor="middle" fontSize="8.5" fill="#3DD68C" fontWeight="800">{to.label}</text>
+      </>}
+
+      {/* Distance label on arc midpoint */}
+      {fp&&tp&&(()=>{
+        const distKm=calcDistance(fromKey,toKey);
+        if(!distKm) return null;
+        const mx=((fp.x+tp.x)/2), my=Math.min(fp.y,tp.y)-36;
+        return (<>
+          <rect x={mx-28} y={my-10} width={56} height={18} rx={9} fill="#0a1628" stroke="#3DD68C" strokeWidth="1.5"/>
+          <text x={mx} y={my+4} textAnchor="middle" fontSize="10" fill="#3DD68C" fontWeight="900">{distKm} km</text>
+        </>);
+      })()}
+    </svg>
+  );
+}
+
 function RouteMap({job,onClose,t}) {
   const from=CITY_COORDS[job.pickupFrom]||{lat:19.9975,lng:73.7898,label:job.pickupFrom};
   const to=CITY_COORDS[job.deliverTo]||{lat:18.9388,lng:72.8354,label:job.deliverTo};
-  const osmUrl=`https://www.openstreetmap.org/export/embed.html?bbox=${Math.min(from.lng,to.lng)-1}%2C${Math.min(from.lat,to.lat)-1}%2C${Math.max(from.lng,to.lng)+1}%2C${Math.max(from.lat,to.lat)+1}&layer=mapnik&marker=${from.lat}%2C${from.lng}`;
-  const W=320,H=170;
-  const toS=(lat,lng)=>({x:((lng-Math.min(from.lng,to.lng)+0.5)/(Math.abs(from.lng-to.lng)+1))*(W-60)+30,y:H-((lat-Math.min(from.lat,to.lat)+0.5)/(Math.abs(from.lat-to.lat)+1))*(H-60)-30});
-  const p1=toS(from.lat,from.lng),p2=toS(to.lat,to.lng);
-  const mx=(p1.x+p2.x)/2,my=(p1.y+p2.y)/2-26;
-  const pd=`M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}`;
+  const distKm=calcDistance(job.pickupFrom,job.deliverTo);
+  const travelT=estTravelTime(distKm);
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.92)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
-      <div style={{background:"#142433",border:"1px solid #1e3a5f",borderRadius:20,width:"100%",maxWidth:480,maxHeight:"90vh",overflowY:"auto"}}>
-        <div style={{padding:"14px 18px",borderBottom:"1px solid #1e3a5f",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <div><div style={{color:"#E8EFF5",fontWeight:800,fontSize:16}}>🗺️ {t.routeMap}</div><div style={{color:"#60A5FA",fontSize:12,marginTop:2}}>{from.label} → {to.label} · {job.distance}</div></div>
-          <button onClick={onClose} style={{background:"#0E1F2B",border:"1px solid #374151",borderRadius:8,color:"#7A9BB5",cursor:"pointer",padding:"6px 12px"}}>✕</button>
-        </div>
-        <div style={{padding:16}}>
-          <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",borderRadius:10,background:"#2D4A33",marginBottom:12}}>
-            <path d={pd} fill="none" stroke="#60A5FA" strokeWidth="8" strokeOpacity="0.18"/>
-            <path d={pd} fill="none" stroke="#60A5FA" strokeWidth="2.5" strokeDasharray="8,4"/>
-            <circle r="5" fill="#FFD166"><animateMotion dur="3s" repeatCount="indefinite" path={pd}/></circle>
-            <circle cx={p1.x} cy={p1.y} r="12" fill="#F5A623" stroke="#3DD68C" strokeWidth="2"/>
-            <text x={p1.x} y={p1.y+5} textAnchor="middle" fontSize="11">🌾</text>
-            <circle cx={p2.x} cy={p2.y} r="12" fill="#3DD68C" stroke="#60A5FA" strokeWidth="2"/>
-            <text x={p2.x} y={p2.y+5} textAnchor="middle" fontSize="11">🏪</text>
-          </svg>
-          <div style={{borderRadius:10,overflow:"hidden",border:"1px solid #1e3a5f"}}>
-            <iframe title="map" src={osmUrl} style={{width:"100%",height:190,border:"none",display:"block"}} loading="lazy"/>
+      <div style={{background:"#0d1f35",border:"1px solid rgba(61,214,140,0.15)",borderRadius:20,width:"100%",maxWidth:480,maxHeight:"92vh",overflowY:"auto"}}>
+        {/* Header */}
+        <div style={{padding:"14px 18px",borderBottom:"1px solid rgba(255,255,255,0.06)",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div>
+            <div style={{color:"#E8EFF5",fontWeight:800,fontSize:16}}>🗺️ Route Map</div>
+            <div style={{color:"#3DD68C",fontSize:12,marginTop:2}}>{from.label} → {to.label}</div>
           </div>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginTop:12}}>
-            {[{icon:"📏",label:t.distance2||"Distance",value:job.distance},{icon:"⏱️",label:t.estTime||"Est. Time",value:"~7 hrs"},{icon:"⛽",label:t.fuelEst||"Fuel",value:`Rs${Math.round(parseInt(job.distance)*3.2)}`}].map((x,i)=>(
-              <div key={i} style={{background:"#1A2E40",borderRadius:10,padding:"10px 8px",textAlign:"center"}}>
-                <div style={{fontSize:18}}>{x.icon}</div>
-                <div style={{color:"#E8EFF5",fontWeight:700,fontSize:13}}>{x.value}</div>
-                <div style={{color:"#7A9BB5",fontSize:10,marginTop:2}}>{x.label}</div>
+          <button onClick={onClose} style={{background:"#0E1F2B",border:"1px solid rgba(255,255,255,0.1)",borderRadius:8,color:"#7A9BB5",cursor:"pointer",padding:"6px 14px",fontSize:14}}>✕ Close</button>
+        </div>
+
+        <div style={{padding:16}}>
+          {/* India SVG Map */}
+          <IndiaMapSVG fromKey={job.pickupFrom} toKey={job.deliverTo}/>
+
+          {/* Journey details */}
+          <div style={{marginTop:12,background:"rgba(10,22,40,0.8)",borderRadius:12,padding:14,border:"1px solid rgba(61,214,140,0.1)"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+              <div style={{flex:1}}>
+                <div style={{fontSize:9,color:"#7A9BB5",fontWeight:700,letterSpacing:"0.07em",marginBottom:3}}>📍 PICKUP</div>
+                <div style={{fontSize:13,fontWeight:800,color:"#F5A623"}}>{job.pickupFrom}</div>
               </div>
-            ))}
+              <div style={{fontSize:22,color:"#3DD68C"}}>→</div>
+              <div style={{flex:1,textAlign:"right"}}>
+                <div style={{fontSize:9,color:"#7A9BB5",fontWeight:700,letterSpacing:"0.07em",marginBottom:3}}>🛒 DELIVERY</div>
+                <div style={{fontSize:13,fontWeight:800,color:"#3DD68C"}}>{job.deliverTo}</div>
+              </div>
+            </div>
+
+            {/* Stats */}
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+              {[
+                {icon:"📏",label:"Distance",val:distKm?`${distKm} km`:"—",c:"#3DD68C"},
+                {icon:"⏱️",label:"Est. Time",val:travelT,c:"#60A5FA"},
+                {icon:"⛽",label:"Est. Fuel",val:distKm?`Rs ${Math.round(distKm*3.2)}`:"—",c:"#F5A623"},
+              ].map((s,i)=>(
+                <div key={i} style={{background:"rgba(14,31,43,0.9)",borderRadius:10,padding:"10px 6px",textAlign:"center",border:"1px solid rgba(255,255,255,0.04)"}}>
+                  <div style={{fontSize:20,marginBottom:4}}>{s.icon}</div>
+                  <div style={{fontSize:14,fontWeight:900,color:s.c}}>{s.val}</div>
+                  <div style={{fontSize:9,color:"#7A9BB5",marginTop:3,fontWeight:600}}>{s.label}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Crop & people info */}
+          <div style={{marginTop:10,display:"flex",gap:6,flexWrap:"wrap"}}>
+            {job.crop&&<span style={{background:"rgba(61,214,140,0.1)",border:"1px solid rgba(61,214,140,0.2)",borderRadius:20,padding:"4px 12px",fontSize:12,color:"#3DD68C",fontWeight:700}}>{CROP_DATA[job.crop]?.emoji||"🌾"} {job.crop} · {job.qty} kg</span>}
+            {job.farmerName&&<span style={{background:"rgba(245,166,35,0.1)",border:"1px solid rgba(245,166,35,0.2)",borderRadius:20,padding:"4px 12px",fontSize:12,color:"#F5A623",fontWeight:700}}>👨‍🌾 {job.farmerName}</span>}
+            {job.buyerName&&<span style={{background:"rgba(96,165,250,0.1)",border:"1px solid rgba(96,165,250,0.2)",borderRadius:20,padding:"4px 12px",fontSize:12,color:"#60A5FA",fontWeight:700}}>🛒 {job.buyerName}</span>}
           </div>
         </div>
       </div>
@@ -253,7 +415,7 @@ const MARKET_PRICES={Tomatoes:{msp:12,wholesale:16,retail:28,min:10,max:30,trade
 const CROPS_SEED=[{id:1,name:"Tomatoes",qty:500,plantDate:"2025-01-10",harvestDate:"2025-03-15",location:"Nashik, MH",price:18,status:"available",farmerId:"u1",farmerName:"Ramesh Patel"},{id:2,name:"Onions",qty:800,plantDate:"2024-12-01",harvestDate:"2025-03-20",location:"Pune, MH",price:14,status:"available",farmerId:"u1",farmerName:"Ramesh Patel"},{id:3,name:"Wheat",qty:1200,plantDate:"2024-11-15",harvestDate:"2025-04-10",location:"Nagpur, MH",price:22,status:"booked",farmerId:"u1",farmerName:"Ramesh Patel"}];
 const BOOKINGS_SEED=[{id:1,cropId:1,buyerName:"Fresh Mart Co.",price:19,qty:200,pickupDate:"2025-03-16",status:"pending",buyerId:"b-ext1"},{id:2,cropId:1,buyerName:"City Exports",price:21,qty:300,pickupDate:"2025-03-15",status:"pending",buyerId:"b-ext2"},{id:3,cropId:2,buyerName:"VegHub Ltd.",price:15,qty:400,pickupDate:"2025-03-21",status:"pending",buyerId:"b-ext3"}];
 const STORAGE_SEED=[{id:1,name:"Nashik Cold Hub",location:"Nashik",totalCap:500,available:200,costPerDay:8,ownerId:"u4"},{id:2,name:"Pune FrostStore",location:"Pune",totalCap:300,available:120,costPerDay:10,ownerId:"u4"},{id:3,name:"AgriCool Nagpur",location:"Nagpur",totalCap:400,available:350,costPerDay:7,ownerId:"u4"}];
-const TRANSPORT_SEED=[{id:1,pickupFrom:"Nashik, MH",deliverTo:"Mumbai Market",crop:"Tomatoes",qty:500,date:"2025-03-15",distance:"167 km",status:"open"},{id:2,pickupFrom:"Pune, MH",deliverTo:"Hyderabad Market",crop:"Onions",qty:800,date:"2025-03-20",distance:"555 km",status:"open"}];
+const TRANSPORT_SEED=[{id:1,source:"booking",pickupFrom:"Nashik, MH",deliverTo:"Mumbai Market",crop:"Tomatoes",qty:500,date:"2025-03-15",farmerName:"Ramesh Patel",buyerName:"Fresh Mart Co.",status:"open"},{id:2,source:"booking",pickupFrom:"Pune, MH",deliverTo:"Hyderabad Market",crop:"Onions",qty:800,date:"2025-03-20",farmerName:"Ramesh Patel",buyerName:"VegHub Ltd.",status:"open"},{id:3,source:"booking",pickupFrom:"Nagpur, MH",deliverTo:"Delhi Market",crop:"Wheat",qty:1200,date:"2025-04-05",farmerName:"Ramesh Patel",buyerName:"City Exports",status:"open"}];
 const WEATHER=[{day:"Mon",icon:"☀️",temp:28,rain:0},{day:"Tue",icon:"⛅",temp:26,rain:10},{day:"Wed",icon:"🌧️",temp:22,rain:70},{day:"Thu",icon:"🌧️",temp:21,rain:80},{day:"Fri",icon:"⛅",temp:25,rain:20},{day:"Sat",icon:"☀️",temp:29,rain:0},{day:"Sun",icon:"☀️",temp:30,rain:0}];
 
 // ─── Crop emoji helper ────────────────────────────────────────────────────────
@@ -351,7 +513,11 @@ IMPORTANT: stageType must be exactly "Growing Stage" if the crop is still develo
     setBookings(p=>p.map(b=>({...b,status:b.id===bid?"confirmed":(b.cropId===cropId&&b.status==="pending"?"not_selected":b.status)})));
     setCrops(p=>p.map(c=>c.id===cropId?{...c,status:"booked"}:c));
     if(acceptedBid&&crop){
-      const newJob={id:Date.now(),source:"booking",bookingId:bid,cropId,crop:crop.name,qty:acceptedBid.qty,pickupFrom:crop.location,deliverTo:acceptedBid.buyerName+"'s Delivery",farmerName:crop.farmerName,buyerName:acceptedBid.buyerName,date:acceptedBid.pickupDate,distance:"—",status:"open"};
+      // Pick nearest market city based on crop's region for realistic distance
+      const regionMarket={"MH":"Mumbai Market","TS":"Hyderabad Market","AP":"Hyderabad Market","UP":"Delhi Market","PB":"Delhi Market","RJ":"Delhi Market","GJ":"Ahmedabad, GJ","TN":"Chennai Market","KA":"Bangalore Market","WB":"Kolkata Market"};
+      const stateCode=(crop.location||"").match(/,\s*([A-Z]{2})$/)?.[1]||"";
+      const deliverCity=regionMarket[stateCode]||"Mumbai Market";
+      const newJob={id:Date.now(),source:"booking",bookingId:bid,cropId,crop:crop.name,qty:acceptedBid.qty,pickupFrom:crop.location,deliverTo:deliverCity,farmerName:crop.farmerName,buyerName:acceptedBid.buyerName,date:acceptedBid.pickupDate,status:"open"};
       setTransport(p=>[...p,newJob]);
     }
     setModal({type:"confirmed"});
@@ -1119,7 +1285,7 @@ IMPORTANT: stageType must be exactly "Growing Stage" if the crop is still develo
                       <div style={{fontSize:11,fontWeight:700,color:transAccepted?"#3DD68C":"#60A5FA"}}>
                         🚛 Logistics: {transAccepted?"Confirmed — Pickup scheduled!":"Awaiting transporter acceptance"}
                       </div>
-                      {transJob&&<div style={{fontSize:10,color:"#7A9BB5",marginTop:2}}>{transJob.pickupFrom} → {transJob.deliverTo} · 📅 {transJob.date}</div>}
+                      {transJob&&<div style={{fontSize:10,color:"#7A9BB5",marginTop:2}}>{transJob.pickupFrom} → {transJob.deliverTo} · 📅 {transJob.date}{calcDistance(transJob.pickupFrom,transJob.deliverTo)?` · 📏 ${calcDistance(transJob.pickupFrom,transJob.deliverTo)} km`:""}</div>}
                     </div>
                   );
                 })()}
@@ -1877,12 +2043,112 @@ IMPORTANT: stageType must be exactly "Growing Stage" if the crop is still develo
   };
 
   // ── Transport ──────────────────────────────────────────────────────────────
+  // Helper: find nearest known city from a freeform location string
+  const nearestCity=(loc)=>{
+    if(!loc) return null;
+    const l=loc.toLowerCase();
+    return Object.entries(CITY_COORDS).find(([k])=>l.includes(k.toLowerCase().split(",")[0]))||
+           Object.entries(CITY_COORDS).find(([k])=>k.toLowerCase().split(",")[0].split(" ").some(w=>l.includes(w)))||null;
+  };
+  // Get km between two location strings (freeform or exact key)
+  const getDistKm=(from,to)=>{
+    const fExact=CITY_COORDS[from], tExact=CITY_COORDS[to];
+    if(fExact&&tExact) return calcDistance(from,to);
+    const fNear=fExact||nearestCity(from)?.[1], tNear=tExact||nearestCity(to)?.[1];
+    if(!fNear||!tNear) return null;
+    return Math.round(haversineKm(fNear.lat,fNear.lng,tNear.lat,tNear.lng)*1.35);
+  };
+
+  const renderTransportJobCard=(job,showAccept=true)=>{
+    const distKm=getDistKm(job.pickupFrom,job.deliverTo);
+    const travelTime=estTravelTime(distKm);
+    const fuelCost=distKm?Math.round(distKm*3.2):null;
+    const fromCoord=CITY_COORDS[job.pickupFrom]||nearestCity(job.pickupFrom)?.[1];
+    const toCoord=CITY_COORDS[job.deliverTo]||nearestCity(job.deliverTo)?.[1];
+    const fromLabel=fromCoord?.label||job.pickupFrom?.split(",")[0]||"Pickup";
+    const toLabel=toCoord?.label||job.deliverTo?.split(",")[0]||"Delivery";
+
+    return (
+      <div key={job.id} style={{...S.cropCard,border:"1.5px solid rgba(61,214,140,0.3)",marginBottom:14}}>
+        {/* Title row */}
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:12}}>
+          <div>
+            <div style={{fontWeight:900,fontSize:15,color:"#E8EFF5"}}>{CROP_DATA[job.crop]?.emoji||"🌾"} {job.crop} · {job.qty} kg</div>
+            <div style={{fontSize:11,color:"#7A9BB5",marginTop:3}}>📅 Pickup by {job.date}</div>
+          </div>
+          <span style={S.badge("green")}>🟢 Open</span>
+        </div>
+
+        {/* Animated route SVG */}
+        <div style={{background:"rgba(10,28,42,0.6)",borderRadius:12,padding:"12px 14px",marginBottom:12,border:"1px solid rgba(61,214,140,0.12)"}}>
+          <svg viewBox="0 0 300 72" style={{width:"100%",display:"block",marginBottom:8}}>
+            <path d="M 36 36 Q 150 10 264 36" fill="none" stroke="rgba(61,214,140,0.15)" strokeWidth="8"/>
+            <path d="M 36 36 Q 150 10 264 36" fill="none" stroke="#3DD68C" strokeWidth="2.5" strokeDasharray="7,4"/>
+            <circle r="5" fill="#FFD166"><animateMotion dur="2.8s" repeatCount="indefinite" path="M 36 36 Q 150 10 264 36"/></circle>
+            {/* From pin */}
+            <circle cx="36" cy="36" r="13" fill="#F5A623" opacity="0.95"/>
+            <text x="36" y="41" textAnchor="middle" fontSize="13">🌾</text>
+            <text x="36" y="58" textAnchor="middle" fontSize="8.5" fill="#F5A623" fontWeight="800">{fromLabel.slice(0,8)}</text>
+            {/* To pin */}
+            <circle cx="264" cy="36" r="13" fill="#3DD68C" opacity="0.95"/>
+            <text x="264" y="41" textAnchor="middle" fontSize="13">🏪</text>
+            <text x="264" y="58" textAnchor="middle" fontSize="8.5" fill="#3DD68C" fontWeight="800">{toLabel.slice(0,8)}</text>
+            {/* Distance pill */}
+            {distKm&&<>
+              <rect x="126" y="3" width="48" height="16" rx="8" fill="#0E1F2B" stroke="#3DD68C" strokeWidth="1.2"/>
+              <text x="150" y="15" textAnchor="middle" fontSize="9.5" fill="#3DD68C" fontWeight="900">{distKm} km</text>
+            </>}
+          </svg>
+
+          {/* Location text rows */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr auto 1fr",gap:8,alignItems:"center"}}>
+            <div>
+              <div style={{fontSize:9,color:"#7A9BB5",fontWeight:700,letterSpacing:"0.07em",marginBottom:4}}>📍 PICKUP FROM</div>
+              <div style={{fontSize:13,fontWeight:800,color:"#E8EFF5",lineHeight:1.3}}>{job.pickupFrom}</div>
+            </div>
+            <div style={{textAlign:"center"}}>
+              <div style={{color:"#3DD68C",fontSize:20,lineHeight:1}}>→</div>
+              {distKm&&<div style={{fontSize:10,color:"#3DD68C",fontWeight:800,marginTop:2}}>{distKm} km</div>}
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div style={{fontSize:9,color:"#7A9BB5",fontWeight:700,letterSpacing:"0.07em",marginBottom:4}}>🛒 DELIVER TO</div>
+              <div style={{fontSize:13,fontWeight:800,color:"#E8EFF5",lineHeight:1.3}}>{job.deliverTo}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Stats: distance · time · fuel */}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:12}}>
+          {[
+            {icon:"📏",label:"Distance",val:distKm?`${distKm} km`:"—",color:"#3DD68C"},
+            {icon:"⏱️",label:"Travel Time",val:travelTime,color:"#60A5FA"},
+            {icon:"⛽",label:"Est. Fuel",val:fuelCost?`Rs ${fuelCost}`:"—",color:"#F5A623"},
+          ].map((s,i)=>(
+            <div key={i} style={{background:"rgba(14,31,43,0.9)",borderRadius:10,padding:"10px 6px",textAlign:"center",border:"1px solid rgba(255,255,255,0.05)"}}>
+              <div style={{fontSize:18,marginBottom:3}}>{s.icon}</div>
+              <div style={{fontSize:13,fontWeight:900,color:s.color}}>{s.val}</div>
+              <div style={{fontSize:9,color:"#7A9BB5",marginTop:2,fontWeight:600,letterSpacing:"0.04em"}}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Who */}
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:showAccept?12:0}}>
+          {job.farmerName&&<span style={{...S.badge("green"),fontSize:11}}>👨‍🌾 {job.farmerName}</span>}
+          {job.buyerName&&<span style={{...S.badge("blue"),fontSize:11}}>🛒 {job.buyerName}</span>}
+          <span style={{...S.badge("yellow"),fontSize:11}}>📦 {job.qty} kg</span>
+        </div>
+
+        {showAccept&&<button style={{...S.btn("green",true),width:"100%",padding:"11px",fontSize:14}} onClick={()=>handleAcceptJob(job.id)}>✓ Accept This Job</button>}
+      </div>
+    );
+  };
+
   const renderTransport=()=>{
     const pendingTransReqs=transportRequests.filter(r=>r.status==="pending");
-    // Transport jobs = jobs created from farmer accepting buyer bookings (source=booking)
-    const bookingJobs=transport.filter(j=>j.source==="booking");
-    const openBookingJobs=bookingJobs.filter(j=>j.status==="open");
-    const totalJobs=bookingJobs.length+transportRequests.length;
+    const allJobs=transport; // show ALL jobs including seed ones
+    const openJobs=allJobs.filter(j=>j.status==="open");
+    const acceptedJobs=allJobs.filter(j=>j.status==="accepted");
 
     if(activeTab==="dashboard") return (
       <div>
@@ -1892,68 +2158,69 @@ IMPORTANT: stageType must be exactly "Growing Stage" if the crop is still develo
           <div style={{fontSize:13,color:"#F5A623",marginTop:4}}>🚛 Transport Dashboard</div>
         </div>
 
-        {/* 3 summary cards */}
-        <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:16}}>
-          <div style={{...S.stat,cursor:"pointer",border:`1.5px solid ${openBookingJobs.length>0?"rgba(61,214,140,0.4)":"rgba(245,166,35,0.12)"}`}} onClick={()=>setActiveTab("jobs")}>
+        {/* Stats */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:20}}>
+          <div style={{...S.stat,cursor:"pointer",border:`1.5px solid ${openJobs.length>0?"rgba(61,214,140,0.4)":"rgba(61,214,140,0.1)"}`}} onClick={()=>setActiveTab("jobs")}>
             <div style={{fontSize:26,marginBottom:6}}>🚛</div>
-            <div style={{...S.statN,color:"#3DD68C",fontSize:24}}>{openBookingJobs.length}</div>
-            <div style={S.statL}>Available<br/>Transport Jobs <span style={{color:"#3DD68C"}}>→</span></div>
+            <div style={{...S.statN,color:"#3DD68C",fontSize:28}}>{openJobs.length}</div>
+            <div style={S.statL}>Open Jobs <span style={{color:"#3DD68C"}}>→</span></div>
           </div>
-          <div style={{...S.stat,cursor:"pointer",border:`1.5px solid ${pendingTransReqs.length>0?"rgba(245,166,35,0.4)":"rgba(245,166,35,0.12)"}`}} onClick={()=>setActiveTab("routes")}>
+          <div style={{...S.stat,cursor:"pointer",border:`1.5px solid ${pendingTransReqs.length>0?"rgba(245,166,35,0.4)":"rgba(245,166,35,0.1)"}`}} onClick={()=>setActiveTab("routes")}>
             <div style={{fontSize:26,marginBottom:6}}>🏭</div>
-            <div style={{...S.statN,color:"#F5A623",fontSize:24}}>{pendingTransReqs.length}</div>
-            <div style={S.statL}>Available<br/>Storage Tasks <span style={{color:"#F5A623"}}>→</span></div>
+            <div style={{...S.statN,color:"#F5A623",fontSize:28}}>{pendingTransReqs.length}</div>
+            <div style={S.statL}>Storage Tasks <span style={{color:"#F5A623"}}>→</span></div>
           </div>
-          <div style={{...S.stat,border:"1px solid rgba(245,166,35,0.12)"}}>
+          <div style={{...S.stat,border:"1px solid rgba(96,165,250,0.15)"}}>
             <div style={{fontSize:26,marginBottom:6}}>✅</div>
-            <div style={{...S.statN,color:"#60A5FA",fontSize:24}}>{totalJobs}</div>
-            <div style={S.statL}>Total No.<br/>of Jobs</div>
+            <div style={{...S.statN,color:"#60A5FA",fontSize:28}}>{acceptedJobs.length}</div>
+            <div style={S.statL}>Jobs Accepted</div>
           </div>
         </div>
 
-
+        {/* Show open jobs right on dashboard */}
+        {openJobs.length>0?(
+          <>
+            <div style={{...S.h1,fontSize:17,marginBottom:4}}>🔔 Jobs Waiting For You</div>
+            <div style={{...S.sub,marginBottom:12}}>Accept a job below to get started</div>
+            {openJobs.map(job=>renderTransportJobCard(job,true))}
+          </>
+        ):(
+          <div style={{...S.card,textAlign:"center",padding:36}}>
+            <div style={{fontSize:44,marginBottom:10}}>📭</div>
+            <div style={{fontWeight:700,color:"#7A9BB5",fontSize:15}}>No open jobs right now</div>
+            <div style={{fontSize:12,color:"#7A9BB5",marginTop:6}}>When a farmer confirms a buyer's booking, a delivery job will appear here</div>
+          </div>
+        )}
       </div>
     );
+
     if(activeTab==="jobs") return (
       <div>
-        <div style={S.h1}>🚛 Available Transport Jobs</div>
-        <div style={S.sub}>Jobs created when farmers accept buyer bookings</div>
-        {openBookingJobs.length===0?(
+        <div style={S.h1}>🚛 Transport Jobs</div>
+        <div style={S.sub}>Deliver crops from farmers to buyers</div>
+
+        {openJobs.length===0&&acceptedJobs.length===0?(
           <div style={{...S.card,textAlign:"center",padding:40}}>
             <div style={{fontSize:40,marginBottom:12}}>📭</div>
             <div style={{fontWeight:700,color:"#7A9BB5"}}>No transport jobs yet</div>
-            <div style={{fontSize:12,color:"#7A9BB5",marginTop:4}}>When a farmer accepts a buyer's booking request, the delivery job will appear here</div>
+            <div style={{fontSize:12,color:"#7A9BB5",marginTop:4}}>When a farmer accepts a buyer's booking, the job appears here</div>
           </div>
-        ):openBookingJobs.map(job=>(
-          <div key={job.id} style={{...S.cropCard,border:"1.5px solid rgba(61,214,140,0.25)",marginBottom:12}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-              <div>
-                <div style={{fontWeight:900,fontSize:15,color:"#E8EFF5"}}>{CROP_DATA[job.crop]?.emoji||"🌾"} {job.crop} · {job.qty} kg</div>
-                <div style={{fontSize:11,color:"#7A9BB5",marginTop:2}}>Farmer → Buyer delivery</div>
-              </div>
-              <span style={S.badge("green")}>Open</span>
-            </div>
-            <div style={{background:"rgba(61,214,140,0.06)",borderRadius:10,padding:"10px 14px",marginBottom:10,border:"1px solid rgba(61,214,140,0.12)"}}>
-              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:6}}>
-                <div style={{flex:1}}>
-                  <div style={{fontSize:10,color:"#7A9BB5",fontWeight:700,marginBottom:2}}>PICKUP FROM</div>
-                  <div style={{fontSize:13,fontWeight:800,color:"#E8EFF5"}}>📍 {job.pickupFrom}</div>
-                </div>
-                <div style={{fontSize:18,color:"#3DD68C"}}>→</div>
-                <div style={{flex:1,textAlign:"right"}}>
-                  <div style={{fontSize:10,color:"#7A9BB5",fontWeight:700,marginBottom:2}}>DELIVER TO</div>
-                  <div style={{fontSize:13,fontWeight:800,color:"#E8EFF5"}}>🛒 {job.deliverTo}</div>
-                </div>
-              </div>
-              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-                <span style={{...S.badge("green"),fontSize:11}}>👨‍🌾 {job.farmerName}</span>
-                <span style={{...S.badge("blue"),fontSize:11}}>🛒 {job.buyerName}</span>
-                <span style={{...S.badge("yellow"),fontSize:11}}>📅 {job.date}</span>
-              </div>
-            </div>
-            <button style={{...S.btn("green",true),width:"100%"}} onClick={()=>handleAcceptJob(job.id)}>✓ {t.acceptJob}</button>
-          </div>
-        ))}
+        ):(
+          <>
+            {openJobs.length>0&&(
+              <>
+                <div style={{fontSize:13,fontWeight:700,color:"#3DD68C",marginBottom:10}}>🟢 Open — {openJobs.length} job{openJobs.length>1?"s":""} available</div>
+                {openJobs.map(job=>renderTransportJobCard(job,true))}
+              </>
+            )}
+            {acceptedJobs.length>0&&(
+              <>
+                <div style={{fontSize:13,fontWeight:700,color:"#60A5FA",marginBottom:10,marginTop:8}}>✅ Accepted — {acceptedJobs.length} job{acceptedJobs.length>1?"s":""} in progress</div>
+                {acceptedJobs.map(job=>renderTransportJobCard(job,false))}
+              </>
+            )}
+          </>
+        )}
       </div>
     );
     if(activeTab==="routes") {
